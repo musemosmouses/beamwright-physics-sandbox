@@ -1,0 +1,193 @@
+/* BEAMWRIGHT look: warm workshop paper, dark steel toolbar, chunky
+   buttons a judge can read at thumbnail size. No web fonts, no
+   network: system fonts only, all colours inline here. */
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #23211d;
+  color: #f2ede2;
+  font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+}
+
+#app {
+  width: 1280px;
+  margin: 0 auto;
+  background: #2b2823;
+}
+
+#topbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: #1c1a17;
+  border-bottom: 3px solid #e08a2e;
+}
+
+#logo {
+  font-size: 26px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  color: #ffd166;
+  white-space: nowrap;
+}
+
+#logo span { color: #e08a2e; }
+
+#tagline {
+  font-size: 12px;
+  color: #b8ad97;
+  white-space: nowrap;
+}
+
+#toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  background: #332f28;
+  border-bottom: 1px solid #4a4438;
+  align-items: center;
+}
+
+.tool-group {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding-right: 10px;
+  margin-right: 4px;
+  border-right: 1px solid #4a4438;
+}
+
+.tool-group:last-child { border-right: none; }
+
+.group-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #a99e86;
+  text-transform: uppercase;
+  margin-right: 2px;
+}
+
+button {
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: #f2ede2;
+  background: #4a4438;
+  border: 1px solid #6b6252;
+  border-radius: 6px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+button:hover { background: #5d5342; }
+
+button.active {
+  background: #e08a2e;
+  border-color: #ffd166;
+  color: #241a08;
+}
+
+button.danger { background: #7a2e2e; border-color: #a34a4a; }
+button.danger:hover { background: #933939; }
+
+button.test { background: #31572c; border-color: #5c8a4e; }
+button.test:hover { background: #3d6b36; }
+
+select, input[type="range"] {
+  font-family: inherit;
+  font-size: 13px;
+  background: #2b2823;
+  color: #f2ede2;
+  border: 1px solid #6b6252;
+  border-radius: 6px;
+  padding: 5px 6px;
+}
+
+#stage-wrap { position: relative; width: 1280px; height: 720px; }
+
+#stage {
+  display: block;
+  width: 1280px;
+  height: 720px;
+  background: linear-gradient(#8ec9e8 0%, #cfe8f2 55%, #e8d9a8 100%);
+  cursor: crosshair;
+}
+
+#hud {
+  position: absolute;
+  left: 12px;
+  top: 10px;
+  background: rgba(20, 18, 14, 0.82);
+  border: 1px solid #6b6252;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  pointer-events: none;
+  min-width: 240px;
+}
+
+#hud .hud-title { font-weight: 900; color: #ffd166; font-size: 14px; }
+#hud .hud-score { font-weight: 900; color: #7ee081; font-size: 16px; }
+#hud .load-good { color: #7ee081; font-weight: 800; }
+#hud .load-warn { color: #ffd166; font-weight: 800; }
+#hud .load-bad { color: #ff6b5e; font-weight: 800; }
+
+#challenge-bar {
+  position: absolute;
+  right: 12px;
+  top: 10px;
+  background: rgba(20, 18, 14, 0.82);
+  border: 1px solid #6b6252;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: right;
+  max-width: 380px;
+  pointer-events: none;
+}
+
+#challenge-bar .challenge-name { font-weight: 900; color: #ffd166; }
+#challenge-bar .challenge-won { color: #7ee081; font-weight: 900; }
+#challenge-bar .challenge-lost { color: #ff6b5e; font-weight: 900; }
+
+#message-bar {
+  padding: 7px 14px;
+  background: #1c1a17;
+  font-size: 14px;
+  color: #ffd166;
+  min-height: 34px;
+}
+
+#legend {
+  display: flex;
+  gap: 18px;
+  padding: 6px 14px 10px;
+  font-size: 12px;
+  color: #b8ad97;
+  background: #2b2823;
+  flex-wrap: wrap;
+}
+
+#legend .swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  margin-right: 5px;
+  vertical-align: -2px;
+}
+
+#help {
+  padding: 0 14px 12px;
+  font-size: 12px;
+  color: #8f8570;
+  line-height: 1.6;
+}

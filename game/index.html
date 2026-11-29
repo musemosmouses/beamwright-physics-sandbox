@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BEAMWRIGHT — build it, break it, fly it</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <div id="topbar">
+    <div id="logo">BEAM<span>WRIGHT</span></div>
+    <div id="tagline">build it, break it, fly it — a 2D physics sandbox</div>
+  </div>
+  <div id="toolbar">
+    <div class="tool-group">
+      <span class="group-label">Build</span>
+      <button id="tool-beam" class="active" title="Drag between two points to place a beam">Beam</button>
+      <button id="tool-part" title="Click to spawn the selected part">Spawn</button>
+      <button id="tool-grab" title="Drag parts and balls around">Grab</button>
+      <button id="tool-erase" title="Click beams or balls to remove them">Erase</button>
+      <button id="tool-anchor" title="Click a point to pin or unpin it">Anchor</button>
+    </div>
+    <div class="tool-group">
+      <span class="group-label">Material</span>
+      <select id="material-select">
+        <option value="wood">Pine beam</option>
+        <option value="steel">Steel beam</option>
+        <option value="rope">Rope</option>
+        <option value="bamboo">Bamboo</option>
+      </select>
+      <select id="part-select">
+        <option value="ball">Iron ball</option>
+        <option value="crate">Crate</option>
+        <option value="wheel">Wheel</option>
+        <option value="balloon">Balloon</option>
+        <option value="thruster">Thruster</option>
+      </select>
+    </div>
+    <div class="tool-group">
+      <span class="group-label">Test it</span>
+      <button id="btn-quake" class="test">🌋 Quake</button>
+      <button id="btn-meteor" class="test">☄️ Meteor</button>
+      <button id="btn-gust" class="test">💨 Gust</button>
+      <button id="btn-drive">▶ Drive cart</button>
+    </div>
+    <div class="tool-group">
+      <span class="group-label">Sim</span>
+      <button id="btn-pause">⏸ Pause</button>
+      <button id="btn-speed">Speed 1×</button>
+      <button id="btn-undo">↩ Undo</button>
+      <button id="btn-reset" class="danger">Reset scene</button>
+      <button id="btn-sound">🔊 Sound</button>
+    </div>
+    <div class="tool-group">
+      <span class="group-label">Gravity</span>
+      <input id="gravity-slider" type="range" min="0" max="1800" value="900" step="50">
+      <span id="gravity-label">900</span>
+    </div>
+    <div class="tool-group">
+      <span class="group-label">Scene</span>
+      <select id="scene-select">
+        <option value="build">Free build</option>
+        <option value="bridge">🌉 Bridge challenge</option>
+        <option value="tower">🗼 Tower challenge</option>
+        <option value="vehicle">🚀 Flyer</option>
+        <option value="collapse">💥 Collapse demo</option>
+      </select>
+    </div>
+  </div>
+  <div id="stage-wrap">
+    <canvas id="stage" width="1280" height="720"></canvas>
+    <div id="hud">
+      <div class="hud-title">BEAMWRIGHT · workshop</div>
+      <div id="hud-stats">FPS — · parts 0 · beams 0</div>
+      <div id="hud-load">Load: <span class="load-good">0%</span></div>
+      <div id="hud-score">Score: <span class="hud-score">0</span></div>
+    </div>
+    <div id="challenge-bar">
+      <div class="challenge-name" id="challenge-name">FREE BUILD</div>
+      <div id="challenge-status">No challenge — build anything.</div>
+      <div id="challenge-goal">Drag to place beams. Press Quake to test it.</div>
+    </div>
+  </div>
+  <div id="message-bar">Drag between two points to build a beam.</div>
+  <div id="legend">
+    <span><span class="swatch" style="background:#58b368"></span>beam calm</span>
+    <span><span class="swatch" style="background:#e3c14a"></span>loaded</span>
+    <span><span class="swatch" style="background:#ef8f2e"></span>strained</span>
+    <span><span class="swatch" style="background:#e5484d"></span>about to snap</span>
+    <span>Keys: 1 beam · 2 spawn · 3 grab · 4 erase · Space pause · U undo · Q quake · M meteor</span>
+  </div>
+  <div id="help">
+    BEAMWRIGHT is an original physics sandbox. Beams glow green → yellow → red as stress rises, so you can see
+    exactly where a structure will fail before it does. Win the Bridge challenge by driving the cart across the
+    gorge, or the Tower challenge by building up to the flag. Everything runs offline, deterministic, seeded.
+  </div>
+</div>
+<script type="module" src="main.js"></script>
+</body>
+</html>
