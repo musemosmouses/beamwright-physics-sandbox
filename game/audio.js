@@ -112,6 +112,37 @@ export function playChime() {
   }, 120);
 }
 
+export function playBoom() {
+  if (muted) return;
+  const ctx = ensureContext();
+  if (!ctx) return;
+  // Deep blast: a long lowpassed noise burst under a sine that drops
+  // from 150 Hz to the floor, plus a sharp crack on top.
+  playNoise(ctx, 0.7, 240, 0.5, 'lowpass');
+  playTone(ctx, 150, 30, 0.65, 0.5, 'sine');
+  playNoise(ctx, 0.12, 3200, 0.3, 'highpass');
+}
+
+export function playCreak() {
+  if (muted) return;
+  const ctx = ensureContext();
+  if (!ctx) return;
+  // Wood under strain: a short detuned saw groan sliding down, with
+  // a bandpassed noise rasp so it reads as timber, not a synth note.
+  playTone(ctx, 96, 58, 0.5, 0.12, 'sawtooth');
+  playTone(ctx, 101, 62, 0.5, 0.09, 'sawtooth');
+  playNoise(ctx, 0.45, 700, 0.1, 'bandpass');
+}
+
+export function playThunder() {
+  if (muted) return;
+  const ctx = ensureContext();
+  if (!ctx) return;
+  // Rolling thunder: a long low rumble that swells, then fades.
+  playNoise(ctx, 1.4, 160, 0.4, 'lowpass');
+  playTone(ctx, 70, 38, 1.2, 0.22, 'sine');
+}
+
 export function startThrusterHum() {
   if (muted || thrusterNodes) return;
   const ctx = ensureContext();

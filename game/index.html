@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BEAMWRIGHT — build it, break it, fly it</title>
+<title>BEAMWRIGHT 2 — 6 materials, 5 challenges, siege waves &amp; storms</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="app">
   <div id="topbar">
-    <div id="logo">BEAM<span>WRIGHT</span></div>
-    <div id="tagline">build it, break it, fly it — a 2D physics sandbox</div>
+    <div id="logo">BEAM<span>WRIGHT 2</span></div>
+    <div id="tagline">6 materials · 5 challenges · siege waves &amp; storms — a 2D physics sandbox</div>
   </div>
   <div id="toolbar">
     <div class="tool-group">
@@ -29,6 +29,8 @@
         <option value="steel">Steel beam</option>
         <option value="rope">Rope</option>
         <option value="bamboo">Bamboo</option>
+        <option value="glass">Glass pane</option>
+        <option value="spring">Spring coil</option>
       </select>
       <select id="part-select">
         <option value="ball">Iron ball</option>
@@ -36,6 +38,7 @@
         <option value="wheel">Wheel</option>
         <option value="balloon">Balloon</option>
         <option value="thruster">Thruster</option>
+        <option value="barrel">💥 Explosive barrel</option>
       </select>
     </div>
     <div class="tool-group">
@@ -43,6 +46,7 @@
       <button id="btn-quake" class="test">🌋 Quake</button>
       <button id="btn-meteor" class="test">☄️ Meteor</button>
       <button id="btn-gust" class="test">💨 Gust</button>
+      <button id="btn-storm" class="test">⛈ Storm</button>
       <button id="btn-drive">▶ Drive cart</button>
     </div>
     <div class="tool-group">
@@ -66,16 +70,19 @@
         <option value="tower">🗼 Tower challenge</option>
         <option value="vehicle">🚀 Flyer</option>
         <option value="collapse">💥 Collapse demo</option>
+        <option value="siege">🏰 Siege — defend the keep</option>
+        <option value="storm">⛈ Storm — survive 30s</option>
       </select>
     </div>
   </div>
   <div id="stage-wrap">
     <canvas id="stage" width="1280" height="720"></canvas>
     <div id="hud">
-      <div class="hud-title">BEAMWRIGHT · workshop</div>
+      <div class="hud-title">BEAMWRIGHT 2 · workshop</div>
       <div id="hud-stats">FPS — · parts 0 · beams 0</div>
       <div id="hud-load">Load: <span class="load-good">0%</span></div>
       <div id="hud-score">Score: <span class="hud-score">0</span></div>
+      <div id="hud-medals">🏅 Medals: 🥇0 🥈0 🥉0 · 0/5</div>
     </div>
     <div id="challenge-bar">
       <div class="challenge-name" id="challenge-name">FREE BUILD</div>
@@ -89,12 +96,15 @@
     <span><span class="swatch" style="background:#e3c14a"></span>loaded</span>
     <span><span class="swatch" style="background:#ef8f2e"></span>strained</span>
     <span><span class="swatch" style="background:#e5484d"></span>about to snap</span>
-    <span>Keys: 1 beam · 2 spawn · 3 grab · 4 erase · Space pause · U undo · Q quake · M meteor</span>
+    <span>Keys: 1 beam · 2 spawn · 3 grab · 4 erase · Space pause · U undo · Q quake · M meteor · S storm</span>
   </div>
   <div id="help">
-    BEAMWRIGHT is an original physics sandbox. Beams glow green → yellow → red as stress rises, so you can see
-    exactly where a structure will fail before it does. Win the Bridge challenge by driving the cart across the
-    gorge, or the Tower challenge by building up to the flag. Everything runs offline, deterministic, seeded.
+    BEAMWRIGHT 2 is an original physics sandbox at sunset: six materials (pine, steel, rope, bamboo, glass,
+    spring), five challenges (Bridge, Tower, Flyer, Siege, Storm), explosive barrels, medals per challenge,
+    and a living sky — drifting clouds, parallax hills, gorge water. Beams glow green → yellow → red as stress
+    rises, so you can see exactly where a structure will fail before it does. Win the Bridge challenge by
+    driving the cart across the gorge, hold the keep through three cannon waves in Siege, or survive 30 seconds
+    of storm. Everything runs offline, deterministic, seeded.
   </div>
 </div>
 <script type="module" src="main.js"></script>

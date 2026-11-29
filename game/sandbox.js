@@ -5,6 +5,7 @@
 
 import { addBall, addBeam, addGround, addPoint, createEngine, spawnDust } from './physics.js';
 import { MATERIALS } from './materials.js';
+import { buildSiegeKeep, updateSiege } from './siege.js';
 
 export const WORLD_W = 1280;
 export const WORLD_H = 720;
@@ -25,6 +26,9 @@ export function createSandbox() {
     challengeState: 'idle',
     score: 0,
     bestHeight: 0,
+    medals: { bridge: null, tower: null, vehicle: null, siege: null, storm: null },
+    siege: null,
+    storm: null,
     cart: null,
     flag: null,
     message: 'Drag between two points to build a beam.',
@@ -36,6 +40,44 @@ export function createSandbox() {
     buildCount: 0,
     simSeconds: 0,
   };
+}
+
+// Medals: every challenge pays bronze for a win, silver for a strong
+// run and gold for a great one. Thresholds are tuned to what each
+// challenge can actually score (bridge scores ~1000+peakLoad, tower
+// scores its height in px, siege scores integrity x 1000 + 300).
+export function medalFor(challenge, score) {
+  if (challenge === 'bridge') return score >= 1200 ? '🥇 gold' : score >= 1080 ? '🥈 silver' : '🥉 bronze';
+  if (challenge === 'tower') return score >= 450 ? '🥇 gold' : score >= 380 ? '🥈 silver' : '🥉 bronze';
+  if (challenge === 'vehicle') return score >= 1150 ? '🥇 gold' : score >= 1000 ? '🥈 silver' : '🥉 bronze';
+  if (challenge === 'siege') return score >= 1150 ? '🥇 gold' : score >= 950 ? '🥈 silver' : '🥉 bronze';
+  if (challenge === 'storm') return score >= 450 ? '🥇 gold' : score >= 380 ? '🥈 silver' : '🥉 bronze';
+  return '🥉 bronze';
+}
+
+export function awardMedal(sandbox, challenge) {
+  const medal = medalFor(challenge, sandbox.score);
+  sandbox.medals[challenge] = medal;
+  return medal;
+}
+
+export function medalsCount(sandbox) {
+  let n = 0;
+  for (const key of Object.keys(sandbox.medals)) if (sandbox.medals[key]) n += 1;
+  return n;
+}
+
+export function medalsSummary(sandbox) {
+  let gold = 0;
+  let silver = 0;
+  let bronze = 0;
+  for (const key of Object.keys(sandbox.medals)) {
+    const m = sandbox.medals[key];
+    if (m && m.indexOf('gold') >= 0) gold += 1;
+    else if (m && m.indexOf('silver') >= 0) silver += 1;
+    else if (m) bronze += 1;
+  }
+  return { gold, silver, bronze, total: gold + silver + bronze };
 }
 
 export function snapCoord(value, sandbox) {
@@ -114,6 +156,7 @@ export function spawnPart(sandbox, x, y) {
   if (kind === 'wheel') return addBall(engine, x, y, 17, { kind: 'wheel', color: '#3c4450', mass: 1.6, wheel: true });
   if (kind === 'balloon') return addBall(engine, x, y, 20, { kind: 'balloon', color: '#e2574c', mass: 0.4, balloon: true });
   if (kind === 'thruster') return addBall(engine, x, y, 14, { kind: 'thruster', color: '#e08a2e', mass: 1.1, thruster: true });
+  if (kind === 'barrel') return addBall(engine, x, y, 16, { kind: 'barrel', color: '#c23b2e', mass: 2.0 });
   return null;
 }
 
@@ -143,6 +186,9 @@ export function eraseNear(sandbox, x, y) {
 
 export function triggerQuake(sandbox, strength) {
   sandbox.engine.quake = strength || 1;
+  // The screen shakes with the quake too — deterministic wobble from
+  // engine.time, rendered in main.js.
+  sandbox.engine.shake = Math.max(sandbox.engine.shake, 8);
   sandbox.message = 'Earthquake! Hold on to your beams.';
 }
 
@@ -153,6 +199,7 @@ export function triggerMeteor(sandbox) {
   rock.py = rock.y - 26;
   rock.px = rock.x + 14;
   spawnDust(engine, x, 60, 8, '#ff9a5c');
+  engine.shake = Math.max(engine.shake, 6);
   sandbox.message = 'Meteor incoming — take cover!';
   return rock;
 }
@@ -291,6 +338,25 @@ export function loadCollapseScene(sandbox) {
   triggerQuake(sandbox, 1.4);
 }
 
+export function loadSiegeScene(sandbox) {
+  sandbox.siege = buildSiegeKeep(sandbox);
+  sandbox.flag = { x: 1090, y: 374 };
+  sandbox.challenge = 'siege';
+  sandbox.challengeState = 'running';
+  sandbox.message = 'SIEGE: three waves of cannonballs are coming for the keep. Hold the walls!';
+}
+
+export function loadStormScene(sandbox) {
+  // A tower under a live storm: rain, lightning and gusts that swing
+  // the wind back and forth. Survive 30 seconds to win.
+  loadTowerScene(sandbox);
+  sandbox.engine.storm = true;
+  sandbox.storm = { nextFlash: 2.5 };
+  sandbox.challenge = 'storm';
+  sandbox.challengeState = 'running';
+  sandbox.message = 'STORM: rain, lightning and gusts for 30 seconds. Keep the tower standing!';
+}
+
 export function loadScene(sandbox, name) {
   const engine = sandbox.engine;
   engine.points.length = 0;
@@ -300,19 +366,27 @@ export function loadScene(sandbox, name) {
   engine.grounds.length = 0;
   engine.drive = false;
   engine.quake = 0;
+  engine.shake = 0;
+  engine.flash = 0;
+  engine.storm = false;
   engine.time = 0;
   engine.stepCount = 0;
-  engine.stats = { breaks: 0, impacts: 0, maxStress: 0, peakLoad: 0 };
+  engine.stats = { breaks: 0, impacts: 0, maxStress: 0, peakLoad: 0, explosions: 0 };
   engine.rng = (awaitImportRng());
   sandbox.cart = null;
   sandbox.flag = null;
   sandbox.score = 0;
   sandbox.bestHeight = 0;
+  sandbox.siege = null;
+  sandbox.storm = null;
+  sandbox.simSeconds = 0;
   sandbox.undoStack.length = 0;
   if (name === 'bridge') loadBridgeScene(sandbox);
   else if (name === 'tower') loadTowerScene(sandbox);
   else if (name === 'vehicle') loadVehicleScene(sandbox);
   else if (name === 'collapse') loadCollapseScene(sandbox);
+  else if (name === 'siege') loadSiegeScene(sandbox);
+  else if (name === 'storm') loadStormScene(sandbox);
   else {
     addGround(engine, 0, GROUND_Y, WORLD_W, GROUND_Y);
     sandbox.challenge = 'free';
@@ -341,7 +415,8 @@ export function updateChallenge(sandbox) {
     if (cx > 810 && sandbox.challengeState === 'running') {
       sandbox.challengeState = 'won';
       sandbox.score = 1000 + engine.stats.peakLoad;
-      sandbox.message = 'BRIDGE CROSSED! Score ' + sandbox.score + ' — peak load ' + engine.stats.peakLoad + ' kg.';
+      const medal = awardMedal(sandbox, 'bridge');
+      sandbox.message = 'BRIDGE CROSSED! ' + medal + ' medal — Score ' + sandbox.score + ' — peak load ' + engine.stats.peakLoad + ' kg.';
     } else if (sandbox.cart.wheelL.y > GROUND_Y + 120 && sandbox.challengeState === 'running') {
       sandbox.challengeState = 'lost';
       sandbox.message = 'The cart fell into the gorge. Rebuild the bridge and try again!';
@@ -355,7 +430,8 @@ export function updateChallenge(sandbox) {
     sandbox.score = sandbox.bestHeight;
     if (sandbox.flag && sandbox.bestHeight >= 330 && sandbox.challengeState === 'running') {
       sandbox.challengeState = 'won';
-      sandbox.message = 'FLAG REACHED! Tower height ' + sandbox.bestHeight + 'px. Brilliant building!';
+      const medal = awardMedal(sandbox, 'tower');
+      sandbox.message = 'FLAG REACHED! ' + medal + ' medal — Tower height ' + sandbox.bestHeight + 'px. Brilliant building!';
     }
   }
   if (sandbox.challenge === 'vehicle' && sandbox.cart) {
@@ -363,7 +439,35 @@ export function updateChallenge(sandbox) {
     sandbox.score = Math.max(0, Math.round(cx - sandbox.cart.startX));
     if (cx > 1080 && sandbox.challengeState === 'running') {
       sandbox.challengeState = 'won';
-      sandbox.message = 'LANDED ON THE LEDGE! Distance ' + sandbox.score + 'px.';
+      const medal = awardMedal(sandbox, 'vehicle');
+      sandbox.message = 'LANDED ON THE LEDGE! ' + medal + ' medal — Distance ' + sandbox.score + 'px.';
+    }
+  }
+  if (sandbox.challenge === 'siege') {
+    updateSiege(sandbox, awardMedal);
+  }
+  if (sandbox.challenge === 'storm') {
+    // Gusts swing the wind back and forth on a fixed sine of sim time;
+    // lightning fires on a seeded schedule and lights up the sky.
+    engine.wind = Math.round(280 * Math.sin(sandbox.simSeconds * 0.8));
+    if (sandbox.storm && sandbox.simSeconds >= sandbox.storm.nextFlash) {
+      engine.flash = 0.85;
+      engine.shake = Math.max(engine.shake, 7);
+      const lx = 200 + engine.rng() * 880;
+      spawnDust(engine, lx, 50, 6, '#fff3b0');
+      sandbox.storm.nextFlash = sandbox.simSeconds + 3 + engine.rng() * 4;
+      sandbox.message = 'Lightning! The tower sways in the storm…';
+    }
+    let liveBeams = 0;
+    for (const beam of engine.beams) if (!beam.broken) liveBeams += 1;
+    sandbox.score = 300 + liveBeams * 5;
+    if (sandbox.simSeconds >= 30 && sandbox.challengeState === 'running') {
+      sandbox.challengeState = 'won';
+      const medal = awardMedal(sandbox, 'storm');
+      sandbox.message = 'STORM SURVIVED! ' + medal + ' medal — ' + liveBeams + ' beams still standing. Score ' + sandbox.score + '.';
+    } else if (liveBeams < 8 && sandbox.challengeState === 'running') {
+      sandbox.challengeState = 'lost';
+      sandbox.message = 'The storm tore the tower apart. Build it stronger!';
     }
   }
 }

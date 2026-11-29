@@ -5,8 +5,11 @@
 
 import { engineCounts, stepEngine } from './physics.js';
 import { MATERIALS, loadPercent, stressColor, stressLabel } from './materials.js';
-import { createSandbox, loadScene, buildBeamBetween, spawnPart, eraseNear, triggerQuake, triggerMeteor, triggerGust, undoBuild, updateChallenge, findPointNear, snapCoord, WORLD_W, WORLD_H, GROUND_Y } from './sandbox.js';
-import { playThud, playSnap, playClick, playWhoosh, playChime, startThrusterHum, stopThrusterHum, unlockAudio, setMuted, isMuted } from './audio.js';
+import { createSandbox, loadScene, buildBeamBetween, spawnPart, eraseNear, triggerQuake, triggerMeteor, triggerGust, undoBuild, updateChallenge, findPointNear, snapCoord, medalsCount, medalsSummary, WORLD_W, WORLD_H, GROUND_Y } from './sandbox.js';
+import { playThud, playSnap, playClick, playWhoosh, playChime, playBoom, playCreak, playThunder, startThrusterHum, stopThrusterHum, unlockAudio, setMuted, isMuted } from './audio.js';
+import { drawScenery } from './scenery.js';
+import { drawParticles as drawParticlesEffect } from './effects.js';
+import { drawSiegeProps, siegeIntegrity } from './siege.js';
 
 const canvas = document.getElementById('stage');
 const ctx = canvas.getContext('2d');
@@ -16,6 +19,7 @@ const engine = sandbox.engine;
 const hudStats = document.getElementById('hud-stats');
 const hudLoad = document.getElementById('hud-load');
 const hudScore = document.getElementById('hud-score');
+const hudMedals = document.getElementById('hud-medals');
 const messageBar = document.getElementById('message-bar');
 const challengeName = document.getElementById('challenge-name');
 const challengeStatus = document.getElementById('challenge-status');
@@ -32,6 +36,8 @@ let lastTime = 0;
 let accumulator = 0;
 let lastBreaks = 0;
 let lastImpacts = 0;
+let lastExplosions = 0;
+let lastCreakStep = 0;
 let mouse = { x: 0, y: 0, down: false };
 let dragBeamFrom = null;
 let dragBeamTo = null;
@@ -42,6 +48,8 @@ function sceneTitle(name) {
   if (name === 'tower') return '🗼 TOWER CHALLENGE';
   if (name === 'vehicle') return '🚀 FLYER';
   if (name === 'collapse') return '💥 COLLAPSE DEMO';
+  if (name === 'siege') return '🏰 SIEGE — DEFEND THE KEEP';
+  if (name === 'storm') return '⛈ STORM — SURVIVE 30s';
   return 'FREE BUILD';
 }
 
@@ -50,6 +58,8 @@ function sceneGoal(name) {
   if (name === 'tower') return 'Goal: build a tower up to the flag (330px). Watch the red beams!';
   if (name === 'vehicle') return 'Goal: fly the cart to the high ledge. Thruster is already lit.';
   if (name === 'collapse') return 'Watch the tower fall — then rebuild it stronger.';
+  if (name === 'siege') return 'Goal: keep the walls standing through 3 cannon waves. Barrels help — or hurt.';
+  if (name === 'storm') return 'Goal: survive 30 seconds of rain, lightning and gusts. Reinforce the tower!';
   return 'Drag to place beams. Press Quake to test it.';
 }
 
@@ -57,6 +67,8 @@ function applyScene(name) {
   loadScene(sandbox, name);
   lastBreaks = 0;
   lastImpacts = 0;
+  lastExplosions = 0;
+  lastCreakStep = 0;
   document.getElementById('scene-select').value = name;
   challengeName.textContent = sceneTitle(name);
   challengeGoal.textContent = sceneGoal(name);
@@ -119,6 +131,11 @@ function bindToolbar() {
     unlockAudio();
     triggerGust(sandbox, 1);
     playWhoosh();
+  });
+  document.getElementById('btn-storm').addEventListener('click', () => {
+    unlockAudio();
+    applyScene('storm');
+    playThunder();
   });
   document.getElementById('btn-drive').addEventListener('click', () => {
     engine.drive = !engine.drive;
@@ -224,28 +241,9 @@ function bindKeys() {
     else if (key === 'q') { triggerQuake(sandbox, 1); playWhoosh(); }
     else if (key === 'm') { triggerMeteor(sandbox); playWhoosh(); }
     else if (key === 'g') { triggerGust(sandbox, 1); playWhoosh(); }
+    else if (key === 's') { applyScene('storm'); playThunder(); }
     else if (key === 'r') { applyScene(document.getElementById('scene-select').value); }
   });
-}
-
-function drawGround() {
-  ctx.fillStyle = '#6b7c4a';
-  for (const g of engine.grounds) {
-    ctx.strokeStyle = '#5a6b3e';
-    ctx.lineWidth = 10;
-    ctx.beginPath();
-    ctx.moveTo(g.x1, g.y1);
-    ctx.lineTo(g.x2, g.y2);
-    ctx.stroke();
-    ctx.strokeStyle = '#7d9159';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(g.x1, g.y1 - 4);
-    ctx.lineTo(g.x2, g.y2 - 4);
-    ctx.stroke();
-  }
-  ctx.fillStyle = 'rgba(90, 107, 62, 0.25)';
-  ctx.fillRect(0, GROUND_Y + 5, WORLD_W, WORLD_H - GROUND_Y - 5);
 }
 
 function drawGrid() {
@@ -267,20 +265,109 @@ function drawBeams() {
     const color = sandbox.showStress
       ? stressColor(beam.stress, spec.breakStrain)
       : spec.color;
+    const ax = beam.a.x;
+    const ay = beam.a.y;
+    const bx = beam.b.x;
+    const by = beam.b.y;
+    const len = Math.hypot(bx - ax, by - ay) || 1;
+    const ux = (bx - ax) / len;
+    const uy = (by - ay) / len;
+    const px = -uy;
+    const py = ux;
+    if (beam.material === 'spring') {
+      // A coil: a zigzag polyline that reads as a spring at a glance.
+      const coils = Math.max(3, Math.round(len / 16));
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      for (let i = 1; i < coils; i++) {
+        const t = i / coils;
+        const off = (i % 2 === 0 ? 1 : -1) * 7;
+        ctx.lineTo(ax + ux * len * t + px * off, ay + uy * len * t + py * off);
+      }
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+      continue;
+    }
+    if (beam.material === 'rope') {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = spec.width;
+      ctx.lineCap = 'round';
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      continue;
+    }
+    // Solid beams: stress-coloured body, then a material texture pass.
     ctx.strokeStyle = color;
     ctx.lineWidth = spec.width;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(beam.a.x, beam.a.y);
-    ctx.lineTo(beam.b.x, beam.b.y);
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
     ctx.stroke();
-    if (beam.material === 'rope') {
-      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-      ctx.lineWidth = 1;
+    if (beam.material === 'glass') {
+      // Translucent pane: pale edges over the stress tint.
+      ctx.globalAlpha = 0.5;
+      ctx.strokeStyle = '#eaf7fc';
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(beam.a.x, beam.a.y - 1);
-      ctx.lineTo(beam.b.x, beam.b.y - 1);
+      ctx.moveTo(ax + px * 2, ay + py * 2);
+      ctx.lineTo(bx + px * 2, by + py * 2);
       ctx.stroke();
+      ctx.globalAlpha = 1;
+    } else if (beam.material === 'wood') {
+      // Wood grain: a dark centre line plus short grain ticks.
+      ctx.strokeStyle = 'rgba(90, 52, 18, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(90, 52, 18, 0.35)';
+      ctx.lineWidth = 1;
+      const ticks = Math.floor(len / 26);
+      for (let i = 1; i <= ticks; i++) {
+        const t = i / (ticks + 1);
+        const cx = ax + ux * len * t;
+        const cy = ay + uy * len * t;
+        ctx.beginPath();
+        ctx.moveTo(cx - ux * 5, cy - uy * 5);
+        ctx.lineTo(cx + ux * 5, cy + uy * 5);
+        ctx.stroke();
+      }
+    } else if (beam.material === 'steel') {
+      // Steel: a bright highlight and rivets at both ends.
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(ax + px * 1.5, ay + py * 1.5);
+      ctx.lineTo(bx + px * 1.5, by + py * 1.5);
+      ctx.stroke();
+      ctx.fillStyle = '#3a4450';
+      ctx.beginPath();
+      ctx.arc(ax, ay, 2.4, 0, Math.PI * 2);
+      ctx.arc(bx, by, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (beam.material === 'bamboo') {
+      // Bamboo: segment joints drawn as bands across the beam.
+      ctx.strokeStyle = 'rgba(61, 92, 32, 0.7)';
+      ctx.lineWidth = 2;
+      const joints = Math.floor(len / 22);
+      for (let i = 1; i <= joints; i++) {
+        const t = i / (joints + 1);
+        const cx = ax + ux * len * t;
+        const cy = ay + uy * len * t;
+        ctx.beginPath();
+        ctx.moveTo(cx - px * 3, cy - py * 3);
+        ctx.lineTo(cx + px * 3, cy + py * 3);
+        ctx.stroke();
+      }
     }
   }
 }
@@ -325,6 +412,28 @@ function drawBalls() {
       ctx.lineTo(b.x - b.radius, b.y + b.radius);
       ctx.stroke();
     }
+    if (b.kind === 'barrel') {
+      // A powder keg: iron bands, a fuse, and a skull-free warning.
+      ctx.strokeStyle = '#5e1a12';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(b.x - b.radius, b.y - b.radius * 0.45);
+      ctx.lineTo(b.x + b.radius, b.y - b.radius * 0.45);
+      ctx.moveTo(b.x - b.radius, b.y + b.radius * 0.45);
+      ctx.lineTo(b.x + b.radius, b.y + b.radius * 0.45);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(b.x, b.y - b.radius);
+      ctx.quadraticCurveTo(b.x + 6, b.y - b.radius - 8, b.x + 10, b.y - b.radius - 6);
+      ctx.stroke();
+      const spark = 2 + Math.sin(engine.time * 22) * 1.2;
+      ctx.fillStyle = '#ffb347';
+      ctx.beginPath();
+      ctx.arc(b.x + 10, b.y - b.radius - 6, Math.max(1, spark), 0, Math.PI * 2);
+      ctx.fill();
+    }
     if (b.kind === 'wheel') {
       ctx.beginPath();
       ctx.arc(b.x, b.y, b.radius * 0.45, 0, Math.PI * 2);
@@ -361,14 +470,10 @@ function drawBalls() {
 }
 
 function drawParticles() {
-  for (const pt of engine.particles) {
-    ctx.globalAlpha = Math.max(0, 1 - pt.age / pt.life);
-    ctx.fillStyle = pt.color;
-    ctx.beginPath();
-    ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
+  // All particle drawing lives in effects.js now: debris tumbles,
+  // smoke swells, fireballs bloom, rain streaks. This wrapper keeps
+  // the render pipeline reading top to bottom.
+  drawParticlesEffect(ctx, engine);
 }
 
 function drawFlag() {
@@ -418,17 +523,16 @@ function drawWind() {
 
 function render() {
   ctx.clearRect(0, 0, WORLD_W, WORLD_H);
-  const sky = ctx.createLinearGradient(0, 0, 0, WORLD_H);
-  sky.addColorStop(0, '#8ec9e8');
-  sky.addColorStop(0.55, '#cfe8f2');
-  sky.addColorStop(1, '#e8d9a8');
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, WORLD_W, WORLD_H);
-  ctx.fillStyle = 'rgba(255,255,255,0.7)';
-  ctx.beginPath(); ctx.arc(1120, 90, 34, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(1150, 100, 24, 0, Math.PI * 2); ctx.fill();
+  // Screen shake: a deterministic wobble from engine.time and the
+  // live shake level — no Math.random anywhere in the render path.
+  const sh = engine.shake;
+  const ox = sh > 0.2 ? Math.sin(engine.time * 47) * sh * 0.6 : 0;
+  const oy = sh > 0.2 ? Math.cos(engine.time * 39) * sh * 0.5 : 0;
+  ctx.save();
+  ctx.translate(ox, oy);
+  drawScenery(ctx, engine, WORLD_W, WORLD_H, GROUND_Y);
   drawGrid();
-  drawGround();
+  drawSiegeProps(ctx, sandbox);
   drawFlag();
   drawBeams();
   drawPoints();
@@ -443,6 +547,13 @@ function render() {
     ctx.arc(sandbox.hoverPoint.x, sandbox.hoverPoint.y, 11, 0, Math.PI * 2);
     ctx.stroke();
   }
+  ctx.restore();
+  // Explosion / lightning flash: a hot white overlay that fades with
+  // engine.flash, drawn unshaken on top of everything.
+  if (engine.flash > 0.01) {
+    ctx.fillStyle = 'rgba(255, 240, 200, ' + (engine.flash * 0.45).toFixed(3) + ')';
+    ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+  }
 }
 
 function updateHud() {
@@ -452,7 +563,12 @@ function updateHud() {
   const cls = load < 35 ? 'load-good' : load < 70 ? 'load-warn' : 'load-bad';
   const label = load < 35 ? 'calm' : load < 70 ? 'loaded' : 'STRAINED';
   hudLoad.innerHTML = 'Load: <span class="' + cls + '">' + load + '% · ' + label + ' · peak ' + engine.stats.peakLoad + ' kg</span>';
-  hudScore.innerHTML = 'Score: <span class="hud-score">' + sandbox.score + '</span> · breaks ' + engine.stats.breaks;
+  hudScore.innerHTML = 'Score: <span class="hud-score">' + sandbox.score + '</span> · breaks ' + engine.stats.breaks + ' · 💥 ' + engine.stats.explosions;
+  if (hudMedals) {
+    const medals = medalsSummary(sandbox);
+    const current = sandbox.challenge !== 'free' && sandbox.medals[sandbox.challenge] ? ' · this: ' + sandbox.medals[sandbox.challenge] : '';
+    hudMedals.textContent = '🏅 Medals: 🥇' + medals.gold + ' 🥈' + medals.silver + ' 🥉' + medals.bronze + ' · ' + medals.total + '/5' + current;
+  }
   messageBar.textContent = sandbox.message;
   if (sandbox.challengeState === 'won') {
     challengeStatus.innerHTML = '<span class="challenge-won">✓ CHALLENGE COMPLETE</span>';
@@ -464,6 +580,11 @@ function updateHud() {
     challengeStatus.textContent = 'Tower height: ' + sandbox.bestHeight + 'px / 330px to the flag';
   } else if (sandbox.challenge === 'vehicle') {
     challengeStatus.textContent = 'Distance flown: ' + sandbox.score + 'px';
+  } else if (sandbox.challenge === 'siege') {
+    const waves = sandbox.siege ? sandbox.siege.firedWaves : 0;
+    challengeStatus.textContent = 'Wave ' + waves + '/3 · keep integrity ' + Math.round(siegeIntegrity(sandbox) * 100) + '%';
+  } else if (sandbox.challenge === 'storm') {
+    challengeStatus.textContent = 'Storm clock: ' + Math.floor(sandbox.simSeconds) + 's / 30s — hold on!';
   } else {
     challengeStatus.textContent = 'No challenge — build anything.';
   }
@@ -500,6 +621,16 @@ function frame(now) {
   if (engine.stats.impacts > lastImpacts + 4) {
     lastImpacts = engine.stats.impacts;
     playThud(0.5);
+  }
+  if (engine.stats.explosions > lastExplosions) {
+    lastExplosions = engine.stats.explosions;
+    playBoom();
+  }
+  // Timber groans when the peak load stays high: at most one creak
+  // every two and a half seconds of sim time, keyed off stepCount.
+  if (engine.stats.maxStress > 0.02 && engine.stepCount - lastCreakStep > 150) {
+    lastCreakStep = engine.stepCount;
+    playCreak();
   }
   const anyThruster = engine.balls.some((b) => b.thruster && b.thrustOn);
   if (anyThruster) startThrusterHum();

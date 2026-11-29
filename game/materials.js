@@ -9,6 +9,7 @@ export const MATERIALS = {
     color: '#c98f4e',
     dark: '#8a5a28',
     width: 7,
+    stiffness: 0.9,
     breakStrain: 0.03, // pine snaps first
     dust: '#c9a06a',
     cost: 1,
@@ -19,6 +20,7 @@ export const MATERIALS = {
     color: '#9fb4c7',
     dark: '#5d7186',
     width: 6,
+    stiffness: 0.9,
     breakStrain: 0.08, // steel holds a cart
     dust: '#8d9aa8',
     cost: 3,
@@ -29,6 +31,7 @@ export const MATERIALS = {
     color: '#d8c690',
     dark: '#a08c52',
     width: 3,
+    stiffness: 0.5,
     breakStrain: 0.12, // rope stretches far
     dust: '#d8c690',
     cost: 1,
@@ -39,10 +42,34 @@ export const MATERIALS = {
     color: '#7fae4e',
     dark: '#4d7a2e',
     width: 6,
+    stiffness: 0.9,
     breakStrain: 0.045, // bamboo bends far
     dust: '#9dbb6a',
     cost: 2,
     blurb: 'Springy, light, bends far',
+  },
+  glass: {
+    label: 'Glass pane',
+    color: '#a8d8e8',
+    dark: '#6fa8bc',
+    width: 5,
+    stiffness: 0.9,
+    breakStrain: 0.012, // glass is brittle: pretty, shatters early
+    dust: '#bfe6f2',
+    shards: true,
+    cost: 2,
+    blurb: 'Beautiful and brittle — shatters into shards',
+  },
+  spring: {
+    label: 'Spring coil',
+    color: '#e8b13c',
+    dark: '#a87c1e',
+    width: 5,
+    stiffness: 0.35, // soft coil: stretches and bounces back
+    breakStrain: 0.06, // springs stretch far before snapping
+    dust: '#e8b13c',
+    cost: 2,
+    blurb: 'Bouncy coil — launchers and suspension love it',
   },
 };
 
@@ -52,6 +79,8 @@ export const PART_TYPES = {
   wheel: { label: 'Wheel', color: '#3c4450', radius: 17, mass: 1.6 },
   balloon: { label: 'Balloon', color: '#e2574c', radius: 20, mass: 0.4 },
   thruster: { label: 'Thruster', color: '#e08a2e', radius: 14, mass: 1.1 },
+  barrel: { label: 'Explosive barrel', color: '#c23b2e', radius: 16, mass: 2.0 },
+  cannonball: { label: 'Cannonball', color: '#3a3f47', radius: 15, mass: 5 },
 };
 
 export function stressColor(stress, breakStrain) {

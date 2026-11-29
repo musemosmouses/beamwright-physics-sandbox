@@ -3,6 +3,12 @@
 // constraints with a breaking strain and a live stress reading that
 // the renderer turns into a green-to-red colour. Everything here is
 // seeded and fixed-step, so the same scene always plays the same way.
+// v2 adds screen shake + flash (deterministic, driven by engine.time),
+// explosive barrels, glass shards and kind-aware particles.
+
+import { spawnDebris, spawnFireball, spawnRain, spawnSmoke, spawnSparks, spawnSplash } from './effects.js';
+
+export { spawnDebris, spawnFireball, spawnRain, spawnSmoke, spawnSparks, spawnSplash };
 
 export function makeSeededRng(seed) {
   let state = seed >>> 0;
@@ -37,8 +43,11 @@ export function createEngine(width, height) {
     grounds: [],
     drive: false,
     quake: 0,
+    shake: 0,
+    flash: 0,
+    storm: false,
     rng: makeSeededRng(20261129),
-    stats: { breaks: 0, impacts: 0, maxStress: 0, peakLoad: 0 },
+    stats: { breaks: 0, impacts: 0, maxStress: 0, peakLoad: 0, explosions: 0 },
   };
 }
 
@@ -101,6 +110,7 @@ export function spawnDust(engine, x, y, count, color) {
     const angle = engine.rng() * Math.PI * 2;
     const speed = 30 + engine.rng() * 160;
     engine.particles.push({
+      kind: 'dust',
       x, y,
       vx: Math.cos(angle) * speed,
       vy: Math.sin(angle) * speed - 40,
@@ -130,11 +140,20 @@ function collideWithGrounds(engine, body) {
     const dist = Math.hypot(ox, oy);
     const minDist = body.radius;
     if (dist < minDist && dist > 0.0001) {
-      const push = (minDist - dist) / dist;
-      body.x += ox * push;
-      body.y += oy * push;
+      // Push out along the ground normal, always to the TOP side of
+      // the terrain. The old code pushed along the offset vector, so
+      // a body that slipped a hair BELOW the line got shoved further
+      // down instead of back up — and then fell straight through the
+      // floor (a spring base dragged exactly on the ground line did
+      // exactly this). Resting on top is what terrain means here.
+      const len = Math.sqrt(len2);
+      let nx = -dy / len;
+      let ny = dx / len;
+      if (ny > 0) { nx = -nx; ny = -ny; }
+      const impact = Math.abs(body.py - body.y);
+      body.x = cx + nx * minDist;
+      body.y = cy + ny * minDist;
       if (body.kind === 'ball' || body.kind === 'crate') {
-        const impact = Math.abs(body.py - body.y);
         if (impact > 6 && engine.stepCount % 3 === 0) {
           engine.stats.impacts += 1;
           spawnDust(engine, cx, cy, 2, '#b7a77e');
@@ -189,7 +208,13 @@ function solveBeam(engine, beam, materialTable) {
   if (strain > spec.breakStrain) {
     beam.broken = true;
     engine.stats.breaks += 1;
-    spawnDust(engine, (a.x + b.x) / 2, (a.y + b.y) / 2, 10, spec.dust);
+    if (spec.shards) {
+      // Glass does not puff dust — it bursts into spinning shards.
+      spawnDebris(engine, (a.x + b.x) / 2, (a.y + b.y) / 2, 9, spec.dust);
+      spawnSparks(engine, (a.x + b.x) / 2, (a.y + b.y) / 2, 4, '#dff4fb');
+    } else {
+      spawnDust(engine, (a.x + b.x) / 2, (a.y + b.y) / 2, 10, spec.dust);
+    }
     return;
   }
   const diff = (dist - beam.rest) / dist;
@@ -197,7 +222,10 @@ function solveBeam(engine, beam, materialTable) {
   const wb = b.pinned ? 0 : 1 / b.mass;
   const sum = wa + wb;
   if (sum === 0) return;
-  const stiffness = beam.material === 'rope' ? 0.5 : 0.9;
+  // Each material carries its own stiffness now: springs are soft
+  // coils (0.35) that stretch and bounce, rope stays loose (0.5),
+  // everything rigid sits at 0.9.
+  const stiffness = spec.stiffness !== undefined ? spec.stiffness : 0.9;
   const correction = diff * stiffness;
   a.x += dx * correction * (wa / sum);
   a.y += dy * correction * (wa / sum);
@@ -252,7 +280,11 @@ function collideBallsWithBeams(engine) {
         ball.y += oy * push;
         // The beam feels the load too: its ends give way a little,
         // which is what makes deck beams strain under a rolling cart.
-        const give = 0.08;
+        // Cannonballs hit far harder than a rolling wheel, and meteors
+        // harder still — that extra shove is what chews a keep apart.
+        let give = 0.08;
+        if (ball.kind === 'cannonball') give = 0.3;
+        else if (ball.color === '#7a4a3a') give = 0.2;
         if (!a.pinned) { a.x -= ox * push * give; a.y -= oy * push * give; }
         if (!b.pinned) { b.x -= ox * push * give; b.y -= oy * push * give; }
       }
@@ -260,10 +292,76 @@ function collideBallsWithBeams(engine) {
   }
 }
 
+// An explosive barrel goes off when it takes a hard hit: either its
+// own speed spikes past the threshold, or a fast cannonball / meteor
+// slams into it. The blast shoves every nearby point and ball away,
+// snaps beams close in, and fires the full fireball + smoke + sparks
+// + shake + flash show. Seeded RNG only — the blast is deterministic.
+export function explodeBarrel(engine, barrel) {
+  if (barrel.dead) return;
+  barrel.dead = true;
+  const R = 170;
+  for (const b of engine.balls) {
+    if (b === barrel || b.dead) continue;
+    const dx = b.x - barrel.x;
+    const dy = b.y - barrel.y;
+    const d = Math.hypot(dx, dy);
+    if (d < R && d > 0.01) {
+      const imp = (1 - d / R) * 16;
+      b.px -= (dx / d) * imp;
+      b.py -= (dy / d) * imp;
+    }
+  }
+  for (const p of engine.points) {
+    if (p.dead || p.pinned) continue;
+    const dx = p.x - barrel.x;
+    const dy = p.y - barrel.y;
+    const d = Math.hypot(dx, dy);
+    if (d < R && d > 0.01) {
+      const imp = (1 - d / R) * 10;
+      p.px -= (dx / d) * imp;
+      p.py -= (dy / d) * imp;
+    }
+  }
+  for (const beam of engine.beams) {
+    if (beam.broken) continue;
+    const mx = (beam.a.x + beam.b.x) / 2;
+    const my = (beam.a.y + beam.b.y) / 2;
+    if (Math.hypot(mx - barrel.x, my - barrel.y) < 100) {
+      beam.broken = true;
+      engine.stats.breaks += 1;
+      spawnDebris(engine, mx, my, 6, '#8d9aa8');
+    }
+  }
+  spawnFireball(engine, barrel.x, barrel.y);
+  engine.shake = Math.max(engine.shake, 16);
+  engine.flash = 1;
+  engine.stats.explosions += 1;
+}
+
+function barrelShouldBlow(engine, barrel) {
+  const speed = Math.hypot(barrel.x - barrel.px, barrel.y - barrel.py);
+  if (speed > 8.5) return true;
+  // A fast cannonball or meteor clipping the barrel sets it off even
+  // if the barrel itself has barely started moving yet.
+  for (const b of engine.balls) {
+    if (b === barrel || b.dead) continue;
+    if (b.kind !== 'cannonball' && b.kind !== 'ball') continue;
+    const d = Math.hypot(b.x - barrel.x, b.y - barrel.y);
+    const bs = Math.hypot(b.x - b.px, b.y - b.py);
+    if (d < barrel.radius + b.radius + 4 && bs > 4) return true;
+  }
+  return false;
+}
+
 export function stepEngine(engine, dt, materialTable) {
   engine.time += dt;
   engine.stepCount += 1;
   if (engine.quake > 0) engine.quake = Math.max(0, engine.quake - dt * 0.55);
+  if (engine.shake > 0) engine.shake = Math.max(0, engine.shake - dt * 26);
+  if (engine.flash > 0) engine.flash = Math.max(0, engine.flash - dt * 1.8);
+  // Storm rain: a couple of seeded drops every other step.
+  if (engine.storm && engine.stepCount % 2 === 0) spawnRain(engine, 2);
   for (const p of engine.points) integrateBody(engine, p, dt);
   for (const b of engine.balls) integrateBody(engine, b, dt);
   for (const beam of engine.beams) beam.stress = 0;
@@ -274,6 +372,13 @@ export function stepEngine(engine, dt, materialTable) {
     collideBalls(engine);
     collideBallsWithBeams(engine);
   }
+  // Barrels detonate after the solver has settled this step.
+  for (const b of engine.balls) {
+    if (!b.dead && b.kind === 'barrel' && barrelShouldBlow(engine, b)) {
+      explodeBarrel(engine, b);
+    }
+  }
+  engine.balls = engine.balls.filter((b) => !b.dead);
   let peak = 0;
   for (const beam of engine.beams) {
     if (!beam.broken && beam.stress > peak) peak = beam.stress;
@@ -284,9 +389,33 @@ export function stepEngine(engine, dt, materialTable) {
   for (let i = engine.particles.length - 1; i >= 0; i--) {
     const pt = engine.particles[i];
     pt.age += dt;
+    // Each particle kind moves by its own rules: smoke rises and
+    // swells, debris tumbles, sparks and splashes fall hard, fireballs
+    // only grow, rain falls straight, dust drifts as before.
+    if (pt.kind === 'smoke') {
+      pt.vy -= 50 * dt;
+      pt.size += (pt.grow || 10) * dt;
+    } else if (pt.kind === 'fireball') {
+      pt.size += (pt.grow || 200) * dt;
+    } else if (pt.kind === 'rain') {
+      // Rain keeps its seeded fall speed; wind bends it sideways.
+      pt.vx = -40 + engine.wind * 0.15;
+    } else if (pt.kind === 'debris') {
+      pt.rot = (pt.rot || 0) + (pt.vr || 0) * dt;
+      pt.vy += 520 * dt;
+    } else if (pt.kind === 'spark') {
+      pt.vy += 900 * dt;
+    } else if (pt.kind === 'splash') {
+      pt.vy += 1300 * dt;
+    } else if (pt.kind === 'ember') {
+      // Embers keep drifting up as they cool, barely feeling gravity.
+      pt.vy -= 20 * dt;
+      pt.vx *= 0.995;
+    } else {
+      pt.vy += 300 * dt;
+    }
     pt.x += pt.vx * dt;
     pt.y += pt.vy * dt;
-    pt.vy += 300 * dt;
     if (pt.age >= pt.life) engine.particles.splice(i, 1);
   }
   engine.beams = engine.beams.filter((beam) => !beam.broken || engine.stepCount - beam.bornAt < 2);
@@ -311,7 +440,10 @@ export function clearEngine(engine) {
   engine.grounds.length = 0;
   engine.drive = false;
   engine.quake = 0;
+  engine.shake = 0;
+  engine.flash = 0;
+  engine.storm = false;
   engine.time = 0;
   engine.stepCount = 0;
-  engine.stats = { breaks: 0, impacts: 0, maxStress: 0, peakLoad: 0 };
+  engine.stats = { breaks: 0, impacts: 0, maxStress: 0, peakLoad: 0, explosions: 0 };
 }
