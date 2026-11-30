@@ -37,6 +37,66 @@ for (let i = 0; i < 5; i++) {
   BIRDS.push({ x: seedRand() * 1200, y: 90 + seedRand() * 140, v: 18 + seedRand() * 14, s: 0.8 + seedRand() * 0.5 });
 }
 
+// Wind streaks: fast pale lines that race across the sky when the
+// wind is strong, so the player SEES the gust that is pushing the
+// tower. Positions are seeded; the offset runs on engine.time and
+// the wind speed, so the streaks replay the same every run.
+const WIND_STREAKS = [];
+for (let i = 0; i < 26; i++) {
+  WIND_STREAKS.push({
+    x: seedRand() * 1400,
+    y: 60 + seedRand() * 420,
+    len: 40 + seedRand() * 70,
+    v: 0.9 + seedRand() * 0.7,
+  });
+}
+
+function drawWindStreaks(ctx, engine, width) {
+  const wind = engine.wind;
+  if (Math.abs(wind) < 80) return;
+  const dir = wind > 0 ? 1 : -1;
+  const speed = Math.abs(wind);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+  ctx.lineWidth = 2;
+  for (const s of WIND_STREAKS) {
+    const sx = ((s.x + engine.time * speed * s.v * dir) % (width + 320)) - 160;
+    const ex = sx + s.len * dir;
+    ctx.beginPath();
+    ctx.moveTo(sx, s.y);
+    ctx.lineTo(ex, s.y);
+    ctx.stroke();
+  }
+}
+
+// A lightning bolt for storm flashes: a jagged polyline from the
+// cloud band down toward the ground. Its x comes from stepCount,
+// never from the render-time RNG, so the sim stays deterministic.
+function drawLightningBolt(ctx, engine) {
+  if (!engine.storm || engine.flash < 0.55) return;
+  const lx = 200 + ((engine.stepCount * 7919) % 880);
+  const points = [];
+  let x = lx;
+  let y = 40;
+  points.push([x, y]);
+  while (y < 480) {
+    y += 44 + ((engine.stepCount + y) % 37);
+    x += ((engine.stepCount + y * 3) % 61) - 30;
+    points.push([x, y]);
+  }
+  ctx.strokeStyle = 'rgba(255, 243, 176, 0.95)';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(points[0][0], points[0][1]);
+  for (let i = 1; i < points.length; i++) ctx.lineTo(points[i][0], points[i][1]);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(points[0][0], points[0][1]);
+  for (let i = 1; i < points.length; i++) ctx.lineTo(points[i][0], points[i][1]);
+  ctx.stroke();
+}
+
 function drawCloud(ctx, x, y, s) {
   ctx.fillStyle = 'rgba(255, 244, 224, 0.88)';
   ctx.beginPath();
@@ -99,6 +159,8 @@ function drawTexturedGround(ctx, engine, height) {
     ctx.lineTo(g.x2, g.y2 - 4);
     ctx.stroke();
     // Grass tufts and buried stones at seeded spots along the line.
+    // In a storm the tufts lean hard with the wind — one more cue
+    // that the weather is a force, not a filter.
     ctx.strokeStyle = '#8fc25e';
     ctx.lineWidth = 2;
     for (const tuft of TUFTS) {
@@ -106,7 +168,7 @@ function drawTexturedGround(ctx, engine, height) {
       const y = groundPointY(g, tuft.x);
       ctx.beginPath();
       ctx.moveTo(tuft.x, y - 4);
-      ctx.lineTo(tuft.x + tuft.lean, y - 4 - tuft.h);
+      ctx.lineTo(tuft.x + tuft.lean + engine.wind * 0.02, y - 4 - tuft.h);
       ctx.stroke();
     }
     ctx.fillStyle = 'rgba(120, 120, 125, 0.8)';
@@ -227,6 +289,10 @@ export function drawScenery(ctx, engine, width, height, groundY) {
   drawHillRidge(ctx, width, groundY, 58, 22, 12, '#46603f');
   drawTexturedGround(ctx, engine, height);
   drawGorgeWater(ctx, engine, width, height, groundY);
+  // Wind streaks and the lightning bolt sit above the ground but
+  // below the structures: weather you can see coming.
+  drawWindStreaks(ctx, engine, width);
+  drawLightningBolt(ctx, engine);
   // Birds crossing the sky on calm days; they hide when the storm hits.
   if (!engine.storm) {
     ctx.strokeStyle = 'rgba(40, 32, 48, 0.8)';
