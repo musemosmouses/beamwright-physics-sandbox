@@ -1,14 +1,17 @@
-// BEAMWRIGHT physics core: a small deterministic verlet engine.
+// BEAMWRIGHT 3 physics core: a small deterministic verlet engine.
 // Points carry position and previous position; beams are distance
 // constraints with a breaking strain and a live stress reading that
 // the renderer turns into a green-to-red colour. Everything here is
 // seeded and fixed-step, so the same scene always plays the same way.
-// v2 adds screen shake + flash (deterministic, driven by engine.time),
-// explosive barrels, glass shards and kind-aware particles.
+// v2 added screen shake + flash (deterministic, driven by
+// engine.time), explosive barrels, glass shards and kind-aware
+// particles. v3 adds hitstop (a brief slow-mo beat when a barrel
+// blows), harder barrel-to-barrel chain impulses, and debris that
+// matches the material that just broke.
 
-import { spawnDebris, spawnFireball, spawnRain, spawnSmoke, spawnSparks, spawnSplash } from './effects.js';
+import { spawnDebris, spawnFireball, spawnMaterialDebris, spawnRain, spawnSmoke, spawnSparks, spawnSplash } from './effects.js';
 
-export { spawnDebris, spawnFireball, spawnRain, spawnSmoke, spawnSparks, spawnSplash };
+export { spawnDebris, spawnFireball, spawnMaterialDebris, spawnRain, spawnSmoke, spawnSparks, spawnSplash };
 
 export function makeSeededRng(seed) {
   let state = seed >>> 0;
@@ -45,6 +48,8 @@ export function createEngine(width, height) {
     quake: 0,
     shake: 0,
     flash: 0,
+    hitstop: 0, // seconds of slow-mo left after a big blast (v3 juice)
+    roofKegsArmed: false, // siege roof kegs only answer cannon fire once wave 3 arms them (v3 staging)
     storm: false,
     rng: makeSeededRng(20261129),
     stats: { breaks: 0, impacts: 0, maxStress: 0, peakLoad: 0, explosions: 0 },
@@ -208,12 +213,16 @@ function solveBeam(engine, beam, materialTable) {
   if (strain > spec.breakStrain) {
     beam.broken = true;
     engine.stats.breaks += 1;
+    const mx = (a.x + b.x) / 2;
+    const my = (a.y + b.y) / 2;
     if (spec.shards) {
       // Glass does not puff dust — it bursts into spinning shards.
-      spawnDebris(engine, (a.x + b.x) / 2, (a.y + b.y) / 2, 9, spec.dust);
-      spawnSparks(engine, (a.x + b.x) / 2, (a.y + b.y) / 2, 4, '#dff4fb');
+      spawnMaterialDebris(engine, mx, my, 'glass', 9);
+      spawnSparks(engine, mx, my, 4, '#dff4fb');
     } else {
-      spawnDust(engine, (a.x + b.x) / 2, (a.y + b.y) / 2, 10, spec.dust);
+      // Every other material throws debris in its own colours, so
+      // a collapsing frame sprays a mixed cloud, not grey puffs.
+      spawnMaterialDebris(engine, mx, my, beam.material, 10);
     }
     return;
   }
@@ -295,8 +304,11 @@ function collideBallsWithBeams(engine) {
 // An explosive barrel goes off when it takes a hard hit: either its
 // own speed spikes past the threshold, or a fast cannonball / meteor
 // slams into it. The blast shoves every nearby point and ball away,
-// snaps beams close in, and fires the full fireball + smoke + sparks
-// + shake + flash show. Seeded RNG only — the blast is deterministic.
+// snaps beams close in, and fires the full fireball + shockwave ring
+// + smoke + sparks + score pop + shake + flash + hitstop show.
+// Seeded RNG only — the blast is deterministic. Chain reaction: a
+// neighbouring barrel gets a kick hard enough to blow on the next
+// step, so one keg can set off the whole powder row.
 export function explodeBarrel(engine, barrel) {
   if (barrel.dead) return;
   barrel.dead = true;
@@ -307,7 +319,9 @@ export function explodeBarrel(engine, barrel) {
     const dy = b.y - barrel.y;
     const d = Math.hypot(dx, dy);
     if (d < R && d > 0.01) {
-      const imp = (1 - d / R) * 16;
+      // Barrels fly hardest: a 16 px/step kick is well past the 8.5
+      // blow threshold, so the next keg in line always follows.
+      const imp = (1 - d / R) * (b.kind === 'barrel' ? 20 : 16);
       b.px -= (dx / d) * imp;
       b.py -= (dy / d) * imp;
     }
@@ -328,14 +342,23 @@ export function explodeBarrel(engine, barrel) {
     const mx = (beam.a.x + beam.b.x) / 2;
     const my = (beam.a.y + beam.b.y) / 2;
     if (Math.hypot(mx - barrel.x, my - barrel.y) < 100) {
+      // Steel holds against a blast — only timber, bamboo, glass,
+      // rope and spring snap in the fireball. A steel frame is what
+      // lets the keep survive its own roof kegs going up.
+      if (beam.material === 'steel') continue;
       beam.broken = true;
       engine.stats.breaks += 1;
-      spawnDebris(engine, mx, my, 6, '#8d9aa8');
+      spawnMaterialDebris(engine, mx, my, beam.material, 6);
     }
   }
   spawnFireball(engine, barrel.x, barrel.y);
-  engine.shake = Math.max(engine.shake, 16);
+  // Trauma-squared shake: a big blast shakes a lot, a small one
+  // barely trembles. 22 is the biggest shake in the game.
+  engine.shake = Math.max(engine.shake, 22);
   engine.flash = 1;
+  // Hitstop: a third of a second at 30% speed, so the climax
+  // lands heavy instead of flashing past in one frame.
+  engine.hitstop = Math.max(engine.hitstop, 0.35);
   engine.stats.explosions += 1;
 }
 
@@ -347,6 +370,10 @@ function barrelShouldBlow(engine, barrel) {
   for (const b of engine.balls) {
     if (b === barrel || b.dead) continue;
     if (b.kind !== 'cannonball' && b.kind !== 'ball') continue;
+    // Roof kegs stay lashed until wave 3 arms them: a cannonball
+    // kicked skyward by an early ground blast arcs right into the
+    // roof and would set the climax off two waves too soon.
+    if (barrel.roofKeg && !engine.roofKegsArmed) continue;
     const d = Math.hypot(b.x - barrel.x, b.y - barrel.y);
     const bs = Math.hypot(b.x - b.px, b.y - b.py);
     if (d < barrel.radius + b.radius + 4 && bs > 4) return true;
@@ -360,6 +387,9 @@ export function stepEngine(engine, dt, materialTable) {
   if (engine.quake > 0) engine.quake = Math.max(0, engine.quake - dt * 0.55);
   if (engine.shake > 0) engine.shake = Math.max(0, engine.shake - dt * 26);
   if (engine.flash > 0) engine.flash = Math.max(0, engine.flash - dt * 1.8);
+  // Hitstop ticks down in real step time; the main loop reads it
+  // and runs the sim at 30% speed while it lasts.
+  if (engine.hitstop > 0) engine.hitstop = Math.max(0, engine.hitstop - dt);
   // Storm rain: a couple of seeded drops every other step.
   if (engine.storm && engine.stepCount % 2 === 0) spawnRain(engine, 2);
   for (const p of engine.points) integrateBody(engine, p, dt);
@@ -390,13 +420,18 @@ export function stepEngine(engine, dt, materialTable) {
     const pt = engine.particles[i];
     pt.age += dt;
     // Each particle kind moves by its own rules: smoke rises and
-    // swells, debris tumbles, sparks and splashes fall hard, fireballs
-    // only grow, rain falls straight, dust drifts as before.
+    // swells, debris tumbles, sparks and splashes fall hard,
+    // fireballs and shockwave rings only grow, rain falls straight,
+    // score pops drift gently upward, dust drifts as before.
     if (pt.kind === 'smoke') {
       pt.vy -= 50 * dt;
       pt.size += (pt.grow || 10) * dt;
     } else if (pt.kind === 'fireball') {
       pt.size += (pt.grow || 200) * dt;
+    } else if (pt.kind === 'ring') {
+      pt.size += (pt.grow || 400) * dt;
+    } else if (pt.kind === 'pop') {
+      pt.vy *= 0.98;
     } else if (pt.kind === 'rain') {
       // Rain keeps its seeded fall speed; wind bends it sideways.
       pt.vx = -40 + engine.wind * 0.15;
@@ -442,6 +477,8 @@ export function clearEngine(engine) {
   engine.quake = 0;
   engine.shake = 0;
   engine.flash = 0;
+  engine.hitstop = 0;
+  engine.roofKegsArmed = false;
   engine.storm = false;
   engine.time = 0;
   engine.stepCount = 0;

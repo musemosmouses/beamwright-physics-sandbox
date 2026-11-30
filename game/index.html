@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BEAMWRIGHT 2 — 6 materials, 5 challenges, siege waves &amp; storms</title>
+<title>BEAMWRIGHT 3 — hero crane, chain-reaction siege, storms &amp; 6 materials</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="app">
   <div id="topbar">
-    <div id="logo">BEAM<span>WRIGHT 2</span></div>
-    <div id="tagline">6 materials · 5 challenges · siege waves &amp; storms — a 2D physics sandbox</div>
+    <div id="logo">BEAM<span>WRIGHT 3</span></div>
+    <div id="tagline">hero crane · chain-reaction siege · storms · 6 materials · 5 challenges — a 2D physics sandbox</div>
   </div>
   <div id="toolbar">
     <div class="tool-group">
@@ -66,6 +66,7 @@
       <span class="group-label">Scene</span>
       <select id="scene-select">
         <option value="build">Free build</option>
+        <option value="hero">🏗️ Sky crane — chain reaction</option>
         <option value="bridge">🌉 Bridge challenge</option>
         <option value="tower">🗼 Tower challenge</option>
         <option value="vehicle">🚀 Flyer</option>
@@ -78,9 +79,10 @@
   <div id="stage-wrap">
     <canvas id="stage" width="1280" height="720"></canvas>
     <div id="hud">
-      <div class="hud-title">BEAMWRIGHT 2 · workshop</div>
+      <div class="hud-title">BEAMWRIGHT 3 · workshop</div>
       <div id="hud-stats">FPS — · parts 0 · beams 0</div>
       <div id="hud-load">Load: <span class="load-good">0%</span></div>
+      <div id="hud-cost">💰 COST $0</div>
       <div id="hud-score">Score: <span class="hud-score">0</span></div>
       <div id="hud-medals">🏅 Medals: 🥇0 🥈0 🥉0 · 0/5</div>
     </div>
@@ -92,19 +94,22 @@
   </div>
   <div id="message-bar">Drag between two points to build a beam.</div>
   <div id="legend">
-    <span><span class="swatch" style="background:#58b368"></span>beam calm</span>
-    <span><span class="swatch" style="background:#e3c14a"></span>loaded</span>
-    <span><span class="swatch" style="background:#ef8f2e"></span>strained</span>
-    <span><span class="swatch" style="background:#e5484d"></span>about to snap</span>
+    <span><span class="swatch" style="background:#3ecf6e"></span>beam calm</span>
+    <span><span class="swatch" style="background:#ffd23e"></span>loaded</span>
+    <span><span class="swatch" style="background:#ff9f1c"></span>strained</span>
+    <span><span class="swatch" style="background:#ff2e2e"></span>about to snap — blinks!</span>
     <span>Keys: 1 beam · 2 spawn · 3 grab · 4 erase · Space pause · U undo · Q quake · M meteor · S storm</span>
   </div>
   <div id="help">
-    BEAMWRIGHT 2 is an original physics sandbox at sunset: six materials (pine, steel, rope, bamboo, glass,
-    spring), five challenges (Bridge, Tower, Flyer, Siege, Storm), explosive barrels, medals per challenge,
-    and a living sky — drifting clouds, parallax hills, gorge water. Beams glow green → yellow → red as stress
-    rises, so you can see exactly where a structure will fail before it does. Win the Bridge challenge by
-    driving the cart across the gorge, hold the keep through three cannon waves in Siege, or survive 30 seconds
-    of storm. Everything runs offline, deterministic, seeded.
+    BEAMWRIGHT 3 is an original physics sandbox at sunset: six materials (pine, steel, rope, bamboo, glass,
+    spring), five challenges (Bridge, Tower, Flyer, Siege, Storm), a sky crane that drops a powder keg onto
+    a powder row, explosive barrels with googly eyes, medals per challenge, and a living sky — drifting
+    clouds, parallax hills, gorge water, wind streaks and lightning. Beams glow green → yellow → orange →
+    red as stress rises, and a beam about to snap blinks white-hot and trembles, so you can see exactly
+    where a structure will fail before it does. Every beam costs dollars against a per-challenge budget.
+    Win the Bridge challenge by driving the cart across the gorge, hold the keep through three cannon waves
+    in Siege (wave 3 aims at the roof kegs — chain reaction!), or survive 30 seconds of storm. Everything
+    runs offline, deterministic, seeded.
   </div>
 </div>
 <script type="module" src="main.js"></script>

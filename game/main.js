@@ -4,8 +4,8 @@
 // sandbox.js; every sound is synthesised in audio.js.
 
 import { engineCounts, stepEngine } from './physics.js';
-import { MATERIALS, loadPercent, stressColor, stressLabel } from './materials.js';
-import { createSandbox, loadScene, buildBeamBetween, spawnPart, eraseNear, triggerQuake, triggerMeteor, triggerGust, undoBuild, updateChallenge, findPointNear, snapCoord, medalsCount, medalsSummary, WORLD_W, WORLD_H, GROUND_Y } from './sandbox.js';
+import { MATERIALS, loadPercent, stressColor, stressLabel, isCritical } from './materials.js';
+import { createSandbox, loadScene, buildBeamBetween, spawnPart, eraseNear, triggerQuake, triggerMeteor, triggerGust, undoBuild, updateChallenge, releaseHeroIfDue, findPointNear, snapCoord, medalsCount, medalsSummary, costLine, WORLD_W, WORLD_H, GROUND_Y } from './sandbox.js';
 import { playThud, playSnap, playClick, playWhoosh, playChime, playBoom, playCreak, playThunder, startThrusterHum, stopThrusterHum, unlockAudio, setMuted, isMuted } from './audio.js';
 import { drawScenery } from './scenery.js';
 import { drawParticles as drawParticlesEffect } from './effects.js';
@@ -20,6 +20,7 @@ const hudStats = document.getElementById('hud-stats');
 const hudLoad = document.getElementById('hud-load');
 const hudScore = document.getElementById('hud-score');
 const hudMedals = document.getElementById('hud-medals');
+const hudCost = document.getElementById('hud-cost');
 const messageBar = document.getElementById('message-bar');
 const challengeName = document.getElementById('challenge-name');
 const challengeStatus = document.getElementById('challenge-status');
@@ -50,6 +51,7 @@ function sceneTitle(name) {
   if (name === 'collapse') return '💥 COLLAPSE DEMO';
   if (name === 'siege') return '🏰 SIEGE — DEFEND THE KEEP';
   if (name === 'storm') return '⛈ STORM — SURVIVE 30s';
+  if (name === 'hero') return '🏗️ SKY CRANE — CHAIN REACTION';
   return 'FREE BUILD';
 }
 
@@ -60,6 +62,7 @@ function sceneGoal(name) {
   if (name === 'collapse') return 'Watch the tower fall — then rebuild it stronger.';
   if (name === 'siege') return 'Goal: keep the walls standing through 3 cannon waves. Barrels help — or hurt.';
   if (name === 'storm') return 'Goal: survive 30 seconds of rain, lightning and gusts. Reinforce the tower!';
+  if (name === 'hero') return 'Watch the sky crane: the keg swings, the sling is cut at 4.5s, the powder row goes up!';
   return 'Drag to place beams. Press Quake to test it.';
 }
 
@@ -259,16 +262,29 @@ function drawGrid() {
 }
 
 function drawBeams() {
+  // Critical beams — one bad bounce from snapping — blink between
+  // hot red and white-hot and tremble a pixel or two, so the eye
+  // finds the failure point before the beam finds it. The blink is
+  // driven by engine.time, so it replays identically every run.
   for (const beam of engine.beams) {
     if (beam.broken) continue;
     const spec = MATERIALS[beam.material] || MATERIALS.wood;
-    const color = sandbox.showStress
+    let color = sandbox.showStress
       ? stressColor(beam.stress, spec.breakStrain)
       : spec.color;
-    const ax = beam.a.x;
-    const ay = beam.a.y;
-    const bx = beam.b.x;
-    const by = beam.b.y;
+    const critical = sandbox.showStress && isCritical(beam.stress, spec.breakStrain);
+    if (critical && Math.sin(engine.time * 14 + beam.rest) > 0) {
+      color = '#fff3b0';
+    }
+    const tremble = critical ? Math.sin(engine.time * 31 + beam.rest) * 1.6 : 0;
+    // A critical beam draws thicker than its material's normal
+    // width, so the blink reads at screenshot scale instead of
+    // vanishing into a 7px line among dozens of calm green ones.
+    const width = critical ? spec.width + 4 : spec.width;
+    const ax = beam.a.x + tremble;
+    const ay = beam.a.y + tremble;
+    const bx = beam.b.x - tremble;
+    const by = beam.b.y - tremble;
     const len = Math.hypot(bx - ax, by - ay) || 1;
     const ux = (bx - ax) / len;
     const uy = (by - ay) / len;
@@ -293,7 +309,7 @@ function drawBeams() {
     }
     if (beam.material === 'rope') {
       ctx.strokeStyle = color;
-      ctx.lineWidth = spec.width;
+      ctx.lineWidth = width;
       ctx.lineCap = 'round';
       ctx.setLineDash([7, 5]);
       ctx.beginPath();
@@ -304,8 +320,21 @@ function drawBeams() {
       continue;
     }
     // Solid beams: stress-coloured body, then a material texture pass.
+    // A critical beam gets a hot halo underneath first, so it glows
+    // against the deck instead of blending into it.
+    if (critical) {
+      ctx.globalAlpha = 0.3;
+      ctx.strokeStyle = '#ff2e2e';
+      ctx.lineWidth = width + 7;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
     ctx.strokeStyle = color;
-    ctx.lineWidth = spec.width;
+    ctx.lineWidth = width;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(ax, ay);
@@ -413,7 +442,19 @@ function drawBalls() {
       ctx.stroke();
     }
     if (b.kind === 'barrel') {
-      // A powder keg: iron bands, a fuse, and a skull-free warning.
+      // A powder keg with a face: iron bands, a lit fuse — and two
+      // googly eyes that stare at whatever is about to hit them.
+      // The eyes are the charm detail; the fuse spark says "soon".
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(b.x - 6, b.y - 3, 4.5, 0, Math.PI * 2);
+      ctx.arc(b.x + 6, b.y - 3, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#241f18';
+      ctx.beginPath();
+      ctx.arc(b.x - 5, b.y - 2, 2, 0, Math.PI * 2);
+      ctx.arc(b.x + 7, b.y - 2, 2, 0, Math.PI * 2);
+      ctx.fill();
       ctx.strokeStyle = '#5e1a12';
       ctx.lineWidth = 3;
       ctx.beginPath();
@@ -479,6 +520,9 @@ function drawParticles() {
 function drawFlag() {
   if (!sandbox.flag) return;
   const f = sandbox.flag;
+  // A waving flag: the cloth ripples with a sine of engine.time, so
+  // the goal reads as alive instead of painted on.
+  const flutter = Math.sin(engine.time * 3.1) * 3;
   ctx.strokeStyle = '#3a352c';
   ctx.lineWidth = 4;
   ctx.beginPath();
@@ -488,13 +532,56 @@ function drawFlag() {
   ctx.fillStyle = '#e5484d';
   ctx.beginPath();
   ctx.moveTo(f.x, f.y);
-  ctx.lineTo(f.x + 44, f.y + 12);
-  ctx.lineTo(f.x, f.y + 24);
+  ctx.quadraticCurveTo(f.x + 22, f.y + 6 + flutter, f.x + 44, f.y + 12);
+  ctx.quadraticCurveTo(f.x + 22, f.y + 18 + flutter, f.x, f.y + 24);
   ctx.closePath();
   ctx.fill();
   ctx.fillStyle = '#241f18';
   ctx.font = 'bold 15px sans-serif';
   ctx.fillText('GOAL', f.x - 8, f.y - 8);
+}
+
+function drawHeroProps() {
+  // Sky-crane dressing, drawn only in the hero scene: two balloons
+  // bobbing over the yard on sine time, and a big canvas banner
+  // that counts down to the cut — then cheers the chain reaction.
+  if (sandbox.challenge !== 'hero' || !sandbox.hero) return;
+  const bob1 = Math.sin(engine.time * 1.3) * 8;
+  const bob2 = Math.sin(engine.time * 1.7 + 2) * 8;
+  for (const [bx, by, bob, col] of [[1010, 150, bob1, '#e2574c'], [180, 110, bob2, '#ffd166']]) {
+    ctx.beginPath();
+    ctx.arc(bx, by + bob, 20, 0, Math.PI * 2);
+    ctx.fillStyle = col;
+    ctx.fill();
+    ctx.strokeStyle = '#241f18';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(bx, by + bob + 20);
+    ctx.lineTo(bx - 4, by + bob + 34);
+    ctx.lineTo(bx + 4, by + bob + 34);
+    ctx.closePath();
+    ctx.fillStyle = col;
+    ctx.fill();
+  }
+  const hero = sandbox.hero;
+  ctx.font = '900 22px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = 'rgba(36, 31, 24, 0.9)';
+  let line = '';
+  if (!hero.released) {
+    const left = Math.max(0, hero.releaseAt - sandbox.simSeconds);
+    line = 'SKY CRANE — RELEASE IN ' + left.toFixed(1) + 's…';
+  } else if (sandbox.challengeState === 'won') {
+    line = '💥 CHAIN REACTION! ' + engine.stats.explosions + ' KEGS!';
+  } else {
+    line = 'RELEASE! 💥';
+  }
+  ctx.strokeText(line, 640, 66);
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText(line, 640, 66);
+  ctx.textAlign = 'left';
 }
 
 function drawDragPreview() {
@@ -533,6 +620,7 @@ function render() {
   drawScenery(ctx, engine, WORLD_W, WORLD_H, GROUND_Y);
   drawGrid();
   drawSiegeProps(ctx, sandbox);
+  drawHeroProps();
   drawFlag();
   drawBeams();
   drawPoints();
@@ -549,9 +637,11 @@ function render() {
   }
   ctx.restore();
   // Explosion / lightning flash: a hot white overlay that fades with
-  // engine.flash, drawn unshaken on top of everything.
+  // engine.flash, drawn unshaken on top of everything. Kept light
+  // (0.28 max) so the blast underneath still reads — a heavy wash
+  // turns the whole frame to milk and hides the explosion itself.
   if (engine.flash > 0.01) {
-    ctx.fillStyle = 'rgba(255, 240, 200, ' + (engine.flash * 0.45).toFixed(3) + ')';
+    ctx.fillStyle = 'rgba(255, 240, 200, ' + (engine.flash * 0.28).toFixed(3) + ')';
     ctx.fillRect(0, 0, WORLD_W, WORLD_H);
   }
 }
@@ -564,6 +654,11 @@ function updateHud() {
   const label = load < 35 ? 'calm' : load < 70 ? 'loaded' : 'STRAINED';
   hudLoad.innerHTML = 'Load: <span class="' + cls + '">' + load + '% · ' + label + ' · peak ' + engine.stats.peakLoad + ' kg</span>';
   hudScore.innerHTML = 'Score: <span class="hud-score">' + sandbox.score + '</span> · breaks ' + engine.stats.breaks + ' · 💥 ' + engine.stats.explosions;
+  if (hudCost) {
+    // The live build cost against the challenge budget: the number
+    // moves with every beam, so the budget is a real constraint.
+    hudCost.textContent = '💰 ' + costLine(sandbox);
+  }
   if (hudMedals) {
     const medals = medalsSummary(sandbox);
     const current = sandbox.challenge !== 'free' && sandbox.medals[sandbox.challenge] ? ' · this: ' + sandbox.medals[sandbox.challenge] : '';
@@ -574,6 +669,11 @@ function updateHud() {
     challengeStatus.innerHTML = '<span class="challenge-won">✓ CHALLENGE COMPLETE</span>';
   } else if (sandbox.challengeState === 'lost') {
     challengeStatus.innerHTML = '<span class="challenge-lost">✗ CHALLENGE FAILED — rebuild!</span>';
+  } else if (sandbox.challenge === 'hero') {
+    const left = sandbox.hero && !sandbox.hero.released
+      ? ' — release in ' + Math.max(0, sandbox.hero.releaseAt - sandbox.simSeconds).toFixed(1) + 's'
+      : ' — the keg is falling!';
+    challengeStatus.textContent = 'Sky crane swinging… hold on tight' + left;
   } else if (sandbox.challenge === 'bridge') {
     challengeStatus.textContent = 'Cart crossing… hold the bridge together!';
   } else if (sandbox.challenge === 'tower') {
@@ -603,7 +703,11 @@ function frame(now) {
     fpsTimer = 0;
   }
   if (!sandbox.paused && autostart) {
-    accumulator += (elapsed / 1000) * sandbox.speed;
+    // Hitstop: while a blast's slow-mo beat lasts, the sim runs at
+    // 30% speed and the hitstop timer ticks down in real time — the
+    // explosion hangs in the air instead of flashing past.
+    const effectiveSpeed = engine.hitstop > 0 ? sandbox.speed * 0.3 : sandbox.speed;
+    accumulator += (elapsed / 1000) * effectiveSpeed;
     const dt = 1 / 60;
     let steps = 0;
     while (accumulator >= dt && steps < 5) {
@@ -611,6 +715,10 @@ function frame(now) {
       accumulator -= dt;
       steps += 1;
       sandbox.simSeconds += dt;
+      // The hero sling is cut here, per step — see releaseHeroIfDue:
+      // a frame-level check fires at a different swing phase on slow
+      // machines and the chain sometimes loses a keg.
+      releaseHeroIfDue(sandbox);
     }
     if (steps === 5) accumulator = 0;
   }

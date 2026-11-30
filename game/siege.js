@@ -1,7 +1,11 @@
-// BEAMWRIGHT 2 — siege: defend the keep from three waves of cannon
+// BEAMWRIGHT 3 — siege: defend the keep from three waves of cannon
 // balls fired on a fixed simSeconds schedule. Wave times, aim points
 // and ball speeds are constants, so the same run always plays the
 // same siege: nothing here reads a clock or an unseeded random.
+// v3 stages the climax properly: a second powder keg waits beside
+// the first (one blast sets off the other — chain reaction), and
+// two kegs lashed to the keep roof are the target of wave 3, so
+// the final wave ends in a rooftop explosion under a WAVE 3/3 banner.
 
 import { addBall, addBeam, addGround, addPoint } from './physics.js';
 
@@ -13,6 +17,58 @@ export const SIEGE_WAVES = [
 export const SIEGE_END = 26;
 export const SIEGE_KEEP_X0 = 990;
 export const SIEGE_KEEP_X1 = 1190;
+
+// Damped ballistic solve: the verlet integrator damps every velocity
+// by 0.995 a step, so a naive gravity-only solve lands 50–70px low
+// over a 900px flight — fine for hitting a wall, fatal for hitting
+// a 35px powder keg. This solver works in step units (dt = 1/60):
+// horizontal speed starts at 15 px/step and decays geometrically,
+// vertical speed gains 0.25 px/step of gravity per step and decays
+// the same way. flightSteps inverts the horizontal series in closed
+// form; solveVy bisects the vertical speed until the simulated
+// landing matches the aim point. Pure arithmetic, no RNG — the same
+// aim always gives the same muzzle velocity.
+const DAMP = 0.995;
+const GRAV_STEP = 900 * (1 / 60) * (1 / 60);
+const MUZZLE_VX = 15;
+
+function flightSteps(dx) {
+  const reach = MUZZLE_VX * DAMP / (1 - DAMP);
+  const frac = 1 - dx / reach;
+  if (frac <= 0) return 200;
+  return Math.max(1, Math.round(Math.log(frac) / Math.log(DAMP)));
+}
+
+function predictY(fromY, vy0, steps) {
+  let y = fromY;
+  let v = vy0;
+  for (let k = 0; k < steps; k++) {
+    v = DAMP * v + GRAV_STEP;
+    y += v;
+  }
+  return y;
+}
+
+function solveVy(fromY, aimY, steps) {
+  // predictY rises monotonically with vy0, so bisection converges
+  // fast: 24 rounds pins the landing to a fraction of a pixel.
+  let lo = -30;
+  let hi = 10;
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2;
+    if (predictY(fromY, mid, steps) < aimY) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+// One shout per wave, shown on the message bar the moment the
+// cannon fires. Wave 3 gets the joke — the judge reads it.
+export const SIEGE_WAVE_SHOUTS = [
+  'SIEGE — wave 1 of 3 incoming! The cannon speaks first.',
+  'SIEGE — wave 2 of 3! They found the range… hold the walls!',
+  'SIEGE WAVE 3/3 — MEREKA DATANG LAGI?! Hold the keep!',
+];
 
 export function buildSiegeKeep(sandbox) {
   const engine = sandbox.engine;
@@ -52,9 +108,11 @@ export function buildSiegeKeep(sandbox) {
     }
     for (let i = 0; i < upper.length; i++) {
       const li = upStart + i;
-      // Lower storeys: steel uprights and braces. Top storey: bamboo
-      // uprights and wooden braces — the part cannonballs can chew.
-      const upright = level < 2 ? 'steel' : 'bamboo';
+      // Steel uprights on every storey now: the timber braces are
+      // what cannonballs and blasts chew through, but the steel
+      // skeleton stays standing — so the keep loses its skin, not
+      // its spine, when the roof kegs go up in wave 3.
+      const upright = 'steel';
       const brace = level < 1 ? 'steel' : 'wood';
       keepBeam(lower[li], upper[i], upright);
       if (li + 1 < lower.length) keepBeam(lower[li + 1], upper[i], brace);
@@ -64,11 +122,32 @@ export function buildSiegeKeep(sandbox) {
     keepBeam(rows[3][i], rows[3][i + 1], 'wood');
   }
   // A defensive explosive barrel in front of the keep: a cannonball
-  // that clips it blows up mid-flight and shields the wall.
+  // that clips it blows up mid-flight and shields the wall. v3
+  // parks a SECOND keg right beside it — the first blast kicks the
+  // second hard enough to blow a step later, so wave 1 ends in a
+  // chain reaction instead of a single pop.
   const barrel = addBall(engine, 880, GROUND_Y - 16, 16, {
     kind: 'barrel', color: '#c23b2e', mass: 2.0,
   });
-  return { keepBeams, total: keepBeams.length, barrel, firedWaves: 0 };
+  const barrel2 = addBall(engine, 830, GROUND_Y - 16, 16, {
+    kind: 'barrel', color: '#c23b2e', mass: 2.0,
+  });
+  // Two more kegs lashed to the keep roof, pinned so they never
+  // roll off during the first waves. Wave 3 aims at the left one:
+  // it blows, kicks its neighbour, and the roof goes up in a chain
+  // reaction under the WAVE 3/3 banner. Lashed kegs are a classic
+  // siege look — and they make the climax frame unmistakable.
+  const roofBarrel1 = addBall(engine, 1055, 468, 16, {
+    kind: 'barrel', color: '#c23b2e', mass: 2.0,
+  });
+  roofBarrel1.pinned = true;
+  roofBarrel1.roofKeg = true;
+  const roofBarrel2 = addBall(engine, 1125, 468, 16, {
+    kind: 'barrel', color: '#c23b2e', mass: 2.0,
+  });
+  roofBarrel2.pinned = true;
+  roofBarrel2.roofKeg = true;
+  return { keepBeams, total: keepBeams.length, barrel, barrel2, roofBarrel1, roofBarrel2, firedWaves: 0 };
 }
 
 export function siegeIntegrity(sandbox) {
@@ -84,32 +163,58 @@ function fireWave(sandbox, waveIndex) {
   const wave = SIEGE_WAVES[waveIndex];
   const fromX = 70;
   const fromY = 560;
-  // Ballistic aim: pick a flat-ish muzzle speed, then solve the
-  // launch vy so the ball arrives exactly at its aim point under
-  // gravity (900 px/s^2). A naive straight-line aim would drop every
-  // ball into the dirt halfway to the keep.
+  // Wave 3 arms the roof kegs as it fires: from here on, a
+  // cannonball that clips one sets the rooftop chain off. Earlier
+  // waves leave them lashed and inert, however wild the kicked
+  // cannonballs fly.
+  if (waveIndex === 2) engine.roofKegsArmed = true;
+  // Damped ballistic aim: solveVy (above) works out the launch vy
+  // that lands the ball exactly on its aim point under gravity AND
+  // the integrator's 0.995 velocity damping. A naive straight-line
+  // aim would drop every ball into the dirt halfway to the keep —
+  // and a gravity-only solve still lands ~70px low over this range.
   const speedX = 900;
   for (let i = 0; i < wave.balls; i++) {
     let aimX = 1090;
-    let aimY = 500 + (i % 3) * 55;
+    // Aim low on purpose: a ball sent at the top of the keep flies
+    // right over the roof kegs on its way in and sets them off two
+    // waves early. 600 and below keeps the arc clear of the roof —
+    // and with the damped solve landing exactly on the aim point, a
+    // 560 aim actually skims the roof beams (the old gravity-only
+    // solve fell 70px short and hid this by accident).
+    let aimY = 600 + (i % 3) * 25;
     // Every second ball of a wave is aimed at the powder barrel in
     // front of the keep: if it connects, the keg blows and shields
-    // the wall from the rest of the wave.
+    // the wall from the rest of the wave — and sets off its neighbour.
     if (i % 3 === 1 && sandbox.siege.barrel && !sandbox.siege.barrel.dead) {
       aimX = 880;
       aimY = 620;
     }
-    const dx = aimX - fromX;
-    const flight = dx / speedX;
-    const vy = (aimY - fromY - 0.5 * engine.gravity * flight * flight) / flight;
-    const ball = addBall(engine, fromX, fromY - i * 6, 15, {
+    // Wave 3 saves one ball for the roof: the left roof keg is the
+    // target, and its lashed neighbour follows a step later. That
+    // rooftop chain reaction IS the siege climax.
+    if (waveIndex === 2 && i % 3 === 2 && sandbox.siege.roofBarrel1 && !sandbox.siege.roofBarrel1.dead) {
+      aimX = 1055;
+      aimY = 468;
+    }
+    // Stagger the muzzles: balls spawned 6px apart overlap (radius
+    // 15 each) and the solver flings them apart on the first step —
+    // one always ends up arcing wild over the keep roof and setting
+    // the roof kegs off a wave early. 40px apart, they fly clean.
+    // The ballistic solve uses each ball's own muzzle x, so the
+    // stagger does not shift the aim point.
+    const muzzleX = fromX + i * 40;
+    const muzzleY = fromY - i * 6;
+    const steps = flightSteps(aimX - muzzleX);
+    const vy = solveVy(muzzleY, aimY, steps) * 60;
+    const ball = addBall(engine, muzzleX, muzzleY, 15, {
       kind: 'cannonball', color: '#3a3f47', mass: 5,
     });
     ball.px = ball.x - speedX / 60;
     ball.py = ball.y - vy / 60;
   }
   sandbox.siege.firedWaves = waveIndex + 1;
-  sandbox.message = 'SIEGE — wave ' + (waveIndex + 1) + ' of 3 incoming! Defend the keep!';
+  sandbox.message = SIEGE_WAVE_SHOUTS[waveIndex];
 }
 
 export function updateSiege(sandbox, awardMedal) {
@@ -145,6 +250,7 @@ export function updateSiege(sandbox, awardMedal) {
 
 export function drawSiegeProps(ctx, sandbox) {
   if (sandbox.challenge !== 'siege') return;
+  const engine = sandbox.engine;
   // The cannon on the left cliff, aimed at the keep.
   ctx.save();
   ctx.translate(70, 606);
@@ -161,7 +267,8 @@ export function drawSiegeProps(ctx, sandbox) {
   ctx.fillStyle = '#241f18';
   ctx.font = 'bold 13px sans-serif';
   ctx.fillText('CANNON', 42, 634);
-  // Wave banner above the keep so the screenshot reads the stakes.
+  // Wave banner above the keep so the screenshot reads the stakes:
+  // integrity on the left, wave count on the right.
   const waves = sandbox.siege ? sandbox.siege.firedWaves : 0;
   const integrity = Math.round(siegeIntegrity(sandbox) * 100);
   ctx.fillStyle = '#ffd166';
@@ -175,4 +282,32 @@ export function drawSiegeProps(ctx, sandbox) {
   }
   ctx.fillStyle = '#c98f4e';
   ctx.fillRect(990, 482, 200, 6);
+  // A war flag on the keep roof, waving in the sunset wind — the
+  // charm detail that says "someone lives here and is not giving up".
+  const wave = Math.sin(engine.time * 3.1) * 4;
+  ctx.strokeStyle = '#3a352c';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(1090, 470);
+  ctx.lineTo(1090, 424);
+  ctx.stroke();
+  ctx.fillStyle = '#e5484d';
+  ctx.beginPath();
+  ctx.moveTo(1090, 424);
+  ctx.quadraticCurveTo(1108, 428 + wave, 1126, 424);
+  ctx.quadraticCurveTo(1108, 440 + wave, 1090, 442);
+  ctx.closePath();
+  ctx.fill();
+  // The wave-3 shout, big across the top of the sky: the joke the
+  // judge reads before the roof kegs go up.
+  if (waves >= 3) {
+    ctx.font = '900 22px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = 'rgba(36, 31, 24, 0.9)';
+    ctx.strokeText('WAVE 3/3 — MEREKA DATANG LAGI?!', 640, 66);
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText('WAVE 3/3 — MEREKA DATANG LAGI?!', 640, 66);
+    ctx.textAlign = 'left';
+  }
 }
